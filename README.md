@@ -22,7 +22,11 @@ To update: `git pull`, then `./install.sh` again. To remove: `./uninstall.sh`.
 |---|---|
 | Drag, two-finger swipe, arrow keys, mouse wheel, click a page's outer edge | Turn the page |
 | Click the middle | Show or hide the controls |
-| Double-click the middle, `Ctrl` + wheel, `+` `-` `0` | Zoom |
+| `W`, or **Fill width** | Make the book as wide as the window, or show whole pages again |
+| `+` `-` `0`, `Ctrl` + wheel | Larger, smaller, whole pages. Each book keeps its size |
+| Double-click the middle | A quick closer look, and back |
+| Wheel, `↑` `↓`, drag | Move around a book that is larger than the window |
+| `Space`, `Page Down` | Read on: down the left page, down the right page, then turn |
 | `B` | Bookmark |
 | `C` | Chapters and bookmarks |
 | `/` | Search |

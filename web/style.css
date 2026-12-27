@@ -72,6 +72,8 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .group { display: flex; align-items: center; gap: 6px; }
 .text { padding: 7px 11px; border-radius: 6px; white-space: nowrap; } .text:hover { background: #fff1; }
 [data-do=mark][aria-pressed=true] { background: var(--red); color: #fff; }
+.sizes { display: flex; align-items: center; } .sizes [data-do=smaller], .sizes [data-do=larger] { font-size: 19px; line-height: 1; min-width: 36px; }
+[data-do=fill][aria-pressed=true] { background: #fff2; } .sizes button:disabled { opacity: .4; cursor: default; background: none; }
 .themes { display: flex; gap: 9px; margin: 0 10px; }
 .themes button { width: 24px; height: 24px; border-radius: 50%; border: 1px solid #fff5; }
 [data-theme-set=paper] { background: rgb(250 245 234); } [data-theme-set=sepia] { background: rgb(228 200 152); } [data-theme-set=night] { background: rgb(25 25 27); }

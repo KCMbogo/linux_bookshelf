@@ -61,7 +61,7 @@ async function openBook(b) {
   try {
     const [layout, chapters] = await Promise.all([get(`/book/${b.id}/layout.json`), get(`/book/${b.id}/chapters.json`)]);
     if (turn !== opening) return;
-    R = { b, layout, n: b.pages, page: clamp(b.state.page || 1, 1, b.pages), marks: new Set(b.state.bookmarks || []), chapters, drawn: new Map(), busy: new Set(), flip: null, zoom: 1, pan: [0, 0], query: "" };
+    R = { b, layout, n: b.pages, page: clamp(b.state.page || 1, 1, b.pages), marks: new Set(b.state.bookmarks || []), chapters, drawn: new Map(), busy: new Set(), flip: null, size: b.state.size || 1, peek: 0, zoom: 1, pan: [0, 0], slack: [0, 0], col: 0, query: "" };
   } catch (e) {
     console.error(e);
     if (turn === opening) { say("This book couldn’t be opened"); setTimeout(() => turn === opening && showShelf(), 2600); }
@@ -70,6 +70,7 @@ async function openBook(b) {
   $("slider").max = R.n;
   tintBoard(b);
   arrange();
+  toStart();
   $("book").style.visibility = "";
   hush();
   remember();
@@ -84,7 +85,7 @@ function closeBook() {
 
 function remember() {
   if (!R) return;
-  R.b.state = { page: R.page, bookmarks: [...R.marks].sort((a, b) => a - b), opened: Date.now() };
+  R.b.state = { page: R.page, bookmarks: [...R.marks].sort((a, b) => a - b), opened: Date.now(), size: R.size };
   save({ id: R.b.id, ...R.b.state });
 }
 
@@ -111,15 +112,19 @@ const at = k => k === 1 ? 1 : k === 2 && R.layout.shift ? BLANK : exists(k - R.l
 const spreadOf = p => p === 1 ? 0 : Math.floor((p + R.layout.shift) / 2);
 const inSpread = s => [at(2 * s), at(2 * s + 1)].filter(exists);
 const dpr = () => window.devicePixelRatio || 1;
+const padX = 30, padY = 14;   // desk left showing around the book
 const room = () => innerWidth - (panelKind && innerWidth > 1100 ? 400 : 0);   // the book moves over for the side panel
 
 function arrange() {
   if (!R) return;
   finishFlip();
-  const vw = room(), vh = innerHeight, a = R.layout.aspect, padX = 44, padY = 26;
+  const vw = room(), vh = innerHeight, a = R.layout.aspect;
   const two = Math.min(vh - 2 * padY, (vw - 2 * padX) / 2 / a), one = Math.min(vh - 2 * padY, (vw - 2 * padX) / a);
   R.two = two >= one * .74 && R.n > 1;
-  const h = (R.two ? two : one) * R.zoom, k = dpr();
+  const whole = R.two ? two : one, k = dpr();
+  R.fill = clamp((vw - 2 * padX) / (R.two ? 2 : 1) / a / whole, 1, 4);
+  R.zoom = R.peek || (R.size === "fill" ? R.fill : R.size);
+  const h = whole * R.zoom;
   R.H = Math.round(h * k) / k;
   R.W = Math.round(h * a * k) / k;
   if (R.two) R.page = inSpread(spreadOf(R.page))[0];
@@ -129,13 +134,28 @@ function arrange() {
   show();
 }
 
+// How far a large book can move each way from the middle of the window: sideways, up and down.
+function slackAt(s) {
+  const wide = R.W * (R.two && inSpread(s).length > 1 ? 2 : 1), over = [wide + 2 * padX - room(), R.H + 2 * padY - innerHeight];
+  return over.map(v => v > 2 ? v / 2 : 0);
+}
+// Where reading starts (or ends) on a spread that is larger than the window.
+const landing = (s, end) => slackAt(s).map(v => end ? -v : v);
+function toStart() {
+  R.pan = landing(spreadOf(R.page)); R.col = 0; R.low = false;
+  place();
+}
+
 // t runs 0 to 1 while the book slides between "closed" and "open".
 function place(from = spreadOf(R.page), to = from, t = 0) {
   const { W, H, two } = R, k = dpr();
   const off = s => !two || !at(2 * s) ? -W / 2 : !at(2 * s + 1) ? W / 2 : 0;
   const e = t * t * (3 - 2 * t), shift = off(from) + (off(to) - off(from)) * e;
-  const slackX = Math.max(0, W * (two ? 1 : .5) - room() / 2 + 30), slackY = Math.max(0, H / 2 - innerHeight / 2 + 30);
+  const [slackX, slackY] = R.slack = slackAt(from).map((v, i) => Math.max(v, slackAt(to)[i]));
   R.pan = [clamp(R.pan[0], -slackX, slackX), clamp(R.pan[1], -slackY, slackY)];
+  // Down the pages and back up again means you are on the right-hand page.
+  if (slackX) R.col = R.pan[0] < 0 ? 1 : 0;
+  else if (slackY && !R.flip) { if (R.pan[1] < 1 - slackY) R.low = true; else if (R.low && R.pan[1] > slackY - 1) { R.low = false; R.col = 1; } }
   const x = room() / 2 + shift + R.pan[0], y = (innerHeight - H) / 2 + R.pan[1];
   R.origin = [Math.round(x * k) / k, Math.round(y * k) / k];
   $("book").style.transform = `translate(${R.origin[0]}px, ${R.origin[1]}px)`;
@@ -216,12 +236,12 @@ function work() {
 // The sheet folds along the line halfway between its corner's resting place C and where the corner is now, P.
 // The part beyond the fold is mirrored across it, which shows the back of the page.
 
-function startFlip(dir, top = false) {
+function startFlip(dir, top = false, end = false) {
   finishFlip();
   const { two, page } = R, s = spreadOf(page);
   const target = two ? inSpread(s + dir)[0] : page + dir;
   if (!exists(target)) return null;
-  R.flip = { dir, top, t: 0, lift: 0, from: s, to: two ? s + dir : s, target, back: !two && dir < 0, side: two ? dir : 1 };
+  R.flip = { dir, top, t: 0, lift: 0, from: s, to: two ? s + dir : s, target, back: !two && dir < 0, side: two ? dir : 1, end, pan: [...R.pan], land: landing(two ? s + dir : s, end) };
   if (two) {
     hold($("front"), at(dir > 0 ? 2 * s + 1 : 2 * s));
     hold($("back"), at(dir > 0 ? 2 * s + 2 : 2 * s - 1));
@@ -278,6 +298,8 @@ function bend(t, lift = 0) {
   clipBox($("shineClip"), flipped); strip($("shine"), curl + 2, angle + Math.PI);
   $("shine").style.background = `linear-gradient(90deg, rgb(0 0 0 / ${.26 * dark}), rgb(0 0 0 / ${.07 * dark}) 9%, rgb(255 255 255 / ${.2 * dark}) 24%, transparent 55%, rgb(0 0 0 / ${.07 * dark}))`;
   if (!R.two) $("backWrap").style.opacity = $("shineClip").style.opacity = clamp((1 - u) * 9, 0, 1); else $("backWrap").style.opacity = $("shineClip").style.opacity = 1;
+  const glide = t * t * (3 - 2 * t);
+  R.pan = f.pan.map((v, i) => v + (f.land[i] - v) * glide);
   place(f.from, f.to, t);
 }
 // The clip boxes are as large as the desk area around the book, so fold corners can rise above the page.
@@ -310,20 +332,47 @@ function endFlip(done) {
   const f = R.flip;
   cancelAnimationFrame(f.raf);
   R.flip = null;
-  if (done) R.page = f.target;
+  if (done) { R.page = f.target; R.pan = f.land; R.col = f.end ? 1 : 0; R.low = false; } else R.pan = f.pan;
   $("book").classList.remove("flipping");
   show();
   if (done) remember();
 }
-function finishFlip() { if (R?.flip) endFlip(R.flip.settling ?? false); }
+function finishFlip() { stopSlide(); if (R?.flip) endFlip(R.flip.settling ?? false); }
 
-function turn(dir, top) { if (R && startFlip(dir, top)) settle(true); }
+function turn(dir, top, end) { if (R && startFlip(dir, top, end)) settle(true); }
+
+// Moving around a book that is larger than the window.
+let sliding = 0;
+function stopSlide() { cancelAnimationFrame(sliding); if (R) R.aim = null; }
+function slideTo(x, y) {
+  stopSlide();
+  const a = [...R.pan], b = [x, y].map((v, i) => clamp(v, -R.slack[i], R.slack[i])), t0 = performance.now(), book = R;
+  if (calm.matches) { R.pan = b; return place(); }
+  R.aim = b;
+  const step = now => {
+    if (R !== book) return;
+    const u = clamp((now - t0) / 260, 0, 1), e = 1 - (1 - u) ** 3;
+    R.pan = a.map((v, i) => v + (b[i] - v) * e);
+    place();
+    if (u < 1) sliding = requestAnimationFrame(step); else R.aim = null;
+  };
+  sliding = requestAnimationFrame(step);
+}
+// The next screenful: down the left page, down the right page, then turn.
+function advance(dir) {
+  if (R.flip) finishFlip();
+  const [sx, sy] = R.slack, [x, y] = R.aim || R.pan, both = R.two && inSpread(spreadOf(R.page)).length > 1;
+  if (sy && y * dir > 2 - sy) return slideTo(x, y - dir * innerHeight * .8);
+  if (both && (sx || sy) && R.col === (dir > 0 ? 0 : 1)) { slideTo(-dir * sx, dir * sy); R.col = dir > 0 ? 1 : 0; R.low = false; return; }
+  turn(dir, false, dir < 0);
+}
+function nudge(dir) { if (R.slack[1]) { if (R.flip) finishFlip(); const [x, y] = R.aim || R.pan; slideTo(x, y - dir * 110); } }
 function goTo(n) {
   if (!R) return;
   n = clamp(Math.round(n), 1, R.n);
   finishFlip();
   const p = R.two ? inSpread(spreadOf(n))[0] : n;
-  if (p !== R.page) { R.page = p; remember(); }
+  if (p !== R.page) { R.page = p; toStart(); remember(); }
   show();
 }
 
@@ -334,6 +383,9 @@ const facing = () => R.two ? inSpread(spreadOf(R.page)) : [R.page];
 function status() {
   const f = facing(), last = f.at(-1);
   $("slider").value = R.page;
+  const button = name => document.querySelector(`[data-do=${name}]`);
+  button("fill").setAttribute("aria-pressed", !R.peek && R.size === "fill");
+  button("fill").disabled = R.fill < 1.02; button("smaller").disabled = R.zoom <= 1.001; button("larger").disabled = R.zoom >= 3.999;
   $("count").textContent = `${f.length > 1 ? `Pages ${f[0]}–${last}` : `Page ${last}`} of ${R.n}`;
   $("where").textContent = R.chapters.filter(c => c.page <= last).at(-1)?.title || "";
   const marked = f.find(n => R.marks.has(n)), r = $("ribbon").style;
@@ -420,21 +472,32 @@ async function search(text, list) {
 
 // ---------- zoom ----------
 
+// Each book keeps its size: a number, or "fill" for as wide as the window. A peek is a quick closer look that isn't kept.
 let zoomTimer;
-function zoomTo(z, x = innerWidth / 2, y = innerHeight / 2) {
-  z = clamp(z, 1, 4);
-  if (!R || Math.abs(z - R.zoom) < .001) return;
+function zoomTo(size, x = innerWidth / 2, y = innerHeight / 2, peek = false) {
+  if (!R) return;
+  const z = size === "fill" ? R.fill : clamp(size, 1, 4), fromTop = !R.slack[1];
+  if (peek) R.peek = z; else { R.peek = 0; R.size = size === "fill" ? size : z; }
+  if (Math.abs(z - R.zoom) < .001) { status(); return keepSize(); }
   finishFlip();
   const fx = (x - R.origin[0]) / R.W, fy = (y - R.origin[1]) / R.H;
-  R.zoom = z;
   R.paused = true;           // stretch what's there now, redraw sharp when zooming stops
   arrange();
   R.pan[0] += x - (R.origin[0] + fx * R.W); R.pan[1] += y - (R.origin[1] + fy * R.H);
-  if (z === 1) R.pan = [0, 0];
+  if (fromTop && !peek) toStart();      // a whole page made larger is read from its top
   place(); status();
-  clearTimeout(zoomTimer);
-  zoomTimer = setTimeout(() => { if (R) { R.paused = false; work(); } }, 160);
+  keepSize();
 }
+function keepSize() {
+  clearTimeout(zoomTimer);
+  const book = R;
+  zoomTimer = setTimeout(() => { if (R === book) { R.paused = false; work(); remember(); } }, 160);
+}
+function resize(dir) {
+  const z = R.zoom * (dir > 0 ? 1.15 : 1 / 1.15), f = R.fill;
+  zoomTo((R.zoom - f) * (z - f) < -1e-6 ? "fill" : z);      // stops at full width on the way past
+}
+const fillWidth = () => zoomTo(!R.peek && R.size === "fill" ? 1 : "fill");
 
 // ---------- mouse, touch, touchpad, keys ----------
 
@@ -463,7 +526,7 @@ desk.addEventListener("pointerdown", e => {
     grab = null; pinch = { d: Math.hypot(a[0] - b[0], a[1] - b[1]), z: R.zoom };
     return;
   }
-  grab = { id: e.pointerId, x: e.clientX, y: e.clientY, px: R.pan[0], py: R.pan[1], moved: false, vx: 0, lx: e.clientX, lt: e.timeStamp };
+  grab = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false, vx: 0, lx: e.clientX, lt: e.timeStamp };
 });
 
 desk.addEventListener("pointermove", e => {
@@ -474,14 +537,15 @@ desk.addEventListener("pointermove", e => {
     return zoomTo(pinch.z * Math.hypot(a[0] - b[0], a[1] - b[1]) / pinch.d, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2);
   }
   if (!grab || e.pointerId !== grab.id) {
-    desk.style.cursor = R.zoom > 1 ? "grab" : zone(e.clientX) ? "pointer" : "default";
+    desk.style.cursor = R.slack[0] ? "grab" : zone(e.clientX) ? "pointer" : R.slack[1] ? "grab" : "default";
     if (e.clientY < 64 || e.clientY > innerHeight - 64) wake();
     else if ($("reader").classList.contains("quiet") && Math.hypot(e.movementX, e.movementY) > 2) { $("reader").style.cursor = "auto"; clearTimeout(desk.t); desk.t = setTimeout(() => $("reader").style.cursor = "", 1200); }
     return;
   }
   const dx = e.clientX - grab.x, dy = e.clientY - grab.y;
   if (!grab.moved && Math.hypot(dx, dy) < 7) return;
-  if (R.zoom > 1) { grab.moved = true; R.pan = [grab.px + dx, grab.py + dy]; place(); return; }
+  if (!grab.moved && (R.slack[0] || R.slack[1] && Math.abs(dy) > Math.abs(dx))) { finishFlip(); grab.pan = [...R.pan]; }
+  if (grab.pan) { grab.moved = true; R.pan = [grab.pan[0] + dx, grab.pan[1] + dy]; place(); return; }
   if (!grab.moved) {
     grab.moved = true;
     const dir = dx < 0 ? 1 : -1, x = (grab.x - R.origin[0]) / R.W;
@@ -519,14 +583,31 @@ function zone(x) {
 }
 let lastTap = 0;
 function click(e) {
-  const dir = R.zoom > 1 ? 0 : zone(e.clientX);
+  const dir = R.slack[0] ? 0 : zone(e.clientX);
   if (panelKind) return closePanel();
   if (dir) { lastTap = 0; const top = e.clientY < R.origin[1] + R.H * .4; if (startFlip(dir, top)) settle(true); else edgeNote(dir); return; }
-  if (e.timeStamp - lastTap < 320) { lastTap = 0; zoomTo(R.zoom > 1 ? 1 : 1.8, e.clientX, e.clientY); return rest(); }
+  if (e.timeStamp - lastTap < 320) { lastTap = 0; if (R.peek) zoomTo(R.size); else zoomTo(R.zoom * 1.8, e.clientX, e.clientY, true); return rest(); }
   lastTap = e.timeStamp;
   if ($("reader").classList.contains("quiet")) wake(4000); else rest();
 }
 function edgeNote(dir) { say(dir > 0 ? "That’s the end of the book" : "This is the front cover"); }
+
+// Scrolls a large book. Stopping at the bottom or top, then scrolling again, turns the page.
+const roll = { last: 0, hit: 0, push: 0, locked: false, armed: false };
+function glide(dx, dy, now) {
+  const fresh = now - roll.last > 170, i = Math.abs(dx) > Math.abs(dy) ? 0 : 1, d = i ? dy : dx, was = R.pan[i];
+  roll.last = now;
+  if (fresh) roll.locked = roll.armed = false;
+  if (R.flip) roll.locked = true;
+  if (roll.locked) return;
+  stopSlide();
+  R.pan = [R.pan[0] - dx, R.pan[1] - dy];
+  place();
+  if (R.pan[i] !== was) roll.armed = false;
+  else if (fresh && now - roll.hit > 600) { roll.armed = true; roll.push = 0; }
+  roll.hit = now;
+  if (roll.armed && (roll.push += Math.abs(d)) >= 60) { roll.locked = true; turn(Math.sign(d), false, d < 0); }
+}
 
 const swipe = { t: 0, x: 0, y: 0, flip: null, locked: false, last: 0, timer: 0 };
 $("reader").addEventListener("wheel", e => {
@@ -535,7 +616,7 @@ $("reader").addEventListener("wheel", e => {
   if (!R) return;
   const unit = e.deltaMode === 1 ? 30 : 1, dx = e.deltaX * unit, dy = e.deltaY * unit;
   if (e.ctrlKey) return zoomTo(R.zoom * Math.exp(-clamp(dy, -60, 60) * .008), e.clientX, e.clientY);
-  if (R.zoom > 1) { finishFlip(); R.pan = [R.pan[0] - dx, R.pan[1] - dy]; return place(); }
+  if (!swipe.flip && R.slack[Math.abs(dx) > Math.abs(dy) ? 0 : 1]) return glide(dx, dy, e.timeStamp);
   const now = e.timeStamp;
   if (now - swipe.last > 170) { swipe.x = swipe.y = 0; swipe.locked = false; swipe.peak = 0; }
   swipe.last = now;
@@ -560,7 +641,7 @@ $("reader").addEventListener("wheel", e => {
   bend(swipe.x * swipe.flip.dir / (R.W * 1.05));
   clearTimeout(swipe.timer);
   if (R.flip.t > .42) { settle(true, 1); return lock(); }
-  swipe.timer = setTimeout(() => { if (R?.flip && R.flip === swipe.flip) settle(R.flip.t > .16); swipe.flip = null; }, 130);
+  swipe.timer = setTimeout(() => { if (R?.flip && R.flip === swipe.flip) settle(R.flip.t > .16); lock(); }, 130);     // the rest of a stalled swipe doesn't turn more pages
 }, { passive: false });
 
 const actions = {
@@ -568,6 +649,9 @@ const actions = {
   chapters: () => panelKind === "chapters" ? closePanel() : openPanel("chapters"),
   search: () => panelKind === "search" ? closePanel() : openPanel("search"),
   mark: toggleMark,
+  fill: () => fillWidth(),
+  larger: () => resize(1),
+  smaller: () => resize(-1),
   full: () => document.fullscreenElement ? document.exitFullscreen() : root.requestFullscreen(),
 };
 $("reader").addEventListener("click", e => {
@@ -582,13 +666,13 @@ $("slider").addEventListener("change", e => e.target.blur());
 addEventListener("keydown", e => {
   if (!R) return;
   const typing = e.target.matches("input[type=search]"), mod = e.ctrlKey || e.metaKey;
-  if (e.key === "Escape") return panelKind ? closePanel() : R.zoom > 1 ? zoomTo(1) : document.fullscreenElement ? null : showShelf();
+  if (e.key === "Escape") return panelKind ? closePanel() : R.peek ? zoomTo(R.size) : document.fullscreenElement ? null : showShelf();
   if (mod && e.key === "f") { e.preventDefault(); return openPanel("search"); }
-  if (mod && "+=-0".includes(e.key)) { e.preventDefault(); return zoomTo(e.key === "0" ? 1 : R.zoom * (e.key === "-" ? 1 / 1.2 : 1.2)); }
+  if (mod && "+=-0".includes(e.key)) { e.preventDefault(); return e.key === "0" ? zoomTo(1) : resize(e.key === "-" ? -1 : 1); }
   if (typing || mod || e.altKey) return;
   if ((e.key === " " || e.key === "Enter") && e.target.matches("button")) return;
-  const act = { ArrowRight: () => turn(1), ArrowLeft: () => turn(-1), PageDown: () => turn(1), PageUp: () => turn(-1), " ": () => turn(e.shiftKey ? -1 : 1),
-    Home: () => goTo(1), End: () => goTo(R.n), f: actions.full, b: toggleMark, c: actions.chapters, "/": actions.search, "+": () => zoomTo(R.zoom * 1.2), "=": () => zoomTo(R.zoom * 1.2), "-": () => zoomTo(R.zoom / 1.2), 0: () => zoomTo(1) }[e.key];
+  const act = { ArrowRight: () => turn(1), ArrowLeft: () => turn(-1), PageDown: () => advance(1), PageUp: () => advance(-1), " ": () => advance(e.shiftKey ? -1 : 1), ArrowDown: () => nudge(1), ArrowUp: () => nudge(-1), w: fillWidth,
+    Home: () => goTo(1), End: () => goTo(R.n), f: actions.full, b: toggleMark, c: actions.chapters, "/": actions.search, "+": () => resize(1), "=": () => resize(1), "-": () => resize(-1), 0: () => zoomTo(1) }[e.key];
   if (act) { e.preventDefault(); act(); }
 });
 
