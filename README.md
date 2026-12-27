@@ -1,0 +1,51 @@
+# Bookshelf
+
+A private, offline reader that makes PDFs feel like real books. Your PDFs stand on a shelf as covers, open as
+facing pages, and turn with a page curl that follows your hand. Scanned pages are cleaned up as you read.
+The PDF files themselves are never changed.
+
+## Install
+
+Linux, with Python 3.11 or newer. The installer offers to add anything else that is missing.
+
+    git clone https://github.com/KCMbogo/linux_bookshelf.git
+    cd linux_bookshelf
+    ./install.sh
+
+Then open **Bookshelf** from your apps menu. Put PDFs in `Documents/Books`; each subfolder becomes a shelf.
+
+To update: `git pull`, then `./install.sh` again. To remove: `./uninstall.sh`.
+
+## Controls
+
+| Input | What it does |
+|---|---|
+| Drag, two-finger swipe, arrow keys, mouse wheel, click a page's outer edge | Turn the page |
+| Click the middle | Show or hide the controls |
+| Double-click the middle, `Ctrl` + wheel, `+` `-` `0` | Zoom |
+| `B` | Bookmark |
+| `C` | Chapters and bookmarks |
+| `/` | Search |
+| `F` | Full screen |
+| `Esc` | Back to the shelf |
+
+## Move to a new computer
+
+Books and reading progress are not part of this repository. On the old computer, close Bookshelf and run:
+
+    cd ~ && tar czf bookshelf-backup.tar.gz --ignore-failed-read Documents/Books \
+      .local/share/bookshelf-reader/reading.json .local/share/bookshelf-reader/catalog.json
+
+Copy `bookshelf-backup.tar.gz` to the new computer's home folder, install Bookshelf, and run:
+
+    cd ~ && tar xzf bookshelf-backup.tar.gz
+
+- `reading.json` holds your page and bookmarks in each book.
+- `catalog.json` is optional and holds corrected titles and chapter lists.
+
+## How it works
+
+`bookshelf.py` is a small web server that only this computer can reach. It opens in its own Chromium or Chrome
+window and stops when the window closes. Poppler draws the pages, and `web/page-worker.js` cleans them.
+
+The Literata font is under the SIL Open Font License (`web/vendor/LITERATA-LICENSE.txt`).

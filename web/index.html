@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bookshelf</title>
+<link rel="icon" href="/icon.svg">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main id="shelf"></main>
+
+<section id="reader" hidden aria-label="Book">
+  <div id="desk">
+    <div id="book">
+      <div class="board left"></div><div class="board right"></div>
+      <div class="edge left"></div><div class="edge right"></div>
+      <div class="leaf left" id="baseL"></div>
+      <div class="leaf right" id="baseR"></div>
+      <div class="clip" id="castClip"><div class="strip" id="cast"></div></div>
+      <div class="leaf" id="front"></div>
+      <div id="backWrap"><div class="leaf" id="back"></div></div>
+      <div class="clip" id="shineClip"><div class="strip" id="shine"></div></div>
+      <div id="ribbon"></div>
+    </div>
+  </div>
+  <header class="bar top">
+    <button data-do="shelf" class="text">Bookshelf</button>
+    <div id="bookTitle"></div>
+    <div class="group">
+      <button data-do="chapters" class="text">Chapters</button>
+      <button data-do="search" class="text">Search</button>
+      <button data-do="mark" class="text" aria-pressed="false">Bookmark</button>
+      <span class="themes" role="group" aria-label="Page colour">
+        <button data-theme-set="paper" aria-label="Paper" title="Paper"></button>
+        <button data-theme-set="sepia" aria-label="Sepia" title="Sepia"></button>
+        <button data-theme-set="night" aria-label="Night" title="Night"></button>
+      </span>
+      <button data-do="full" class="text">Full screen</button>
+    </div>
+  </header>
+  <footer class="bar bottom">
+    <span id="where"></span>
+    <input id="slider" type="range" min="1" value="1" aria-label="Page">
+    <span id="count"></span>
+  </footer>
+  <aside id="panel" hidden></aside>
+  <div id="note" role="status"></div>
+</section>
+<script type="module" src="/app.js"></script>
+</body>
+</html>
