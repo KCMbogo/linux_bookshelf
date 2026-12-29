@@ -28,6 +28,8 @@ To update: `git pull`, then `./install.sh` again. To remove: `./uninstall.sh`.
 | Wheel, `↑` `↓`, drag | Move around a book that is larger than the window |
 | `Space`, `Page Down` | Read on: down the left page, down the right page, then turn |
 | `B` | Bookmark |
+| Right-click a line, or **Mark line** | Mark the line where you stopped. Do it again on the same line to remove it |
+| `L` | Go to the marked line |
 | `C` | Chapters and bookmarks |
 | `/` | Search |
 | `F` | Full screen |
@@ -44,7 +46,7 @@ Copy `bookshelf-backup.tar.gz` to the new computer's home folder, install Booksh
 
     cd ~ && tar xzf bookshelf-backup.tar.gz
 
-- `reading.json` holds your page and bookmarks in each book.
+- `reading.json` holds your page, marked line and bookmarks in each book.
 - `catalog.json` is optional and holds corrected titles and chapter lists.
 
 ## How it works

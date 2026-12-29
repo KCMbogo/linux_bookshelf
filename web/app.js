@@ -1,4 +1,4 @@
-import { drawPage, findOnPage, fold } from "/pages.js";
+import { drawPage, findOnPage, fold, lineAt } from "/pages.js";
 
 const $ = id => document.getElementById(id), root = document.documentElement;
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -61,7 +61,7 @@ async function openBook(b) {
   try {
     const [layout, chapters] = await Promise.all([get(`/book/${b.id}/layout.json`), get(`/book/${b.id}/chapters.json`)]);
     if (turn !== opening) return;
-    R = { b, layout, n: b.pages, page: clamp(b.state.page || 1, 1, b.pages), marks: new Set(b.state.bookmarks || []), chapters, drawn: new Map(), busy: new Set(), flip: null, size: b.state.size || 1, peek: 0, zoom: 1, pan: [0, 0], slack: [0, 0], col: 0, query: "" };
+    R = { b, layout, n: b.pages, page: clamp(b.state.page || 1, 1, b.pages), marks: new Set(b.state.bookmarks || []), line: b.state.line || null, chapters, drawn: new Map(), busy: new Set(), flip: null, size: b.state.size || 1, peek: 0, zoom: 1, pan: [0, 0], slack: [0, 0], col: 0, query: "" };
   } catch (e) {
     console.error(e);
     if (turn === opening) { say("This book couldn’t be opened"); setTimeout(() => turn === opening && showShelf(), 2600); }
@@ -73,6 +73,9 @@ async function openBook(b) {
   toStart();
   $("book").style.visibility = "";
   hush();
+  choose(false);
+  if (R.line && facing().includes(R.line.page)) showLine();
+  else if (R.line) say(`The line you marked is on page ${R.line.page}. Press L to go there.`, false, 6000);
   remember();
   wake();
 }
@@ -85,7 +88,7 @@ function closeBook() {
 
 function remember() {
   if (!R) return;
-  R.b.state = { page: R.page, bookmarks: [...R.marks].sort((a, b) => a - b), opened: Date.now(), size: R.size };
+  R.b.state = { page: R.page, bookmarks: [...R.marks].sort((a, b) => a - b), opened: Date.now(), size: R.size, line: R.line };
   save({ id: R.b.id, ...R.b.state });
 }
 
@@ -185,7 +188,7 @@ function hold(leaf, n) {
   const got = R.drawn.get(n);
   leaf.classList.toggle("picture", got?.kind === "picture");
   if (blank || !exists(n)) leaf.replaceChildren();
-  else if (got) { if (leaf.firstChild !== got.canvas) leaf.replaceChildren(got.canvas); highlight(leaf, n, got); }
+  else if (got) { if (leaf.firstChild !== got.canvas) leaf.replaceChildren(got.canvas); highlight(leaf, n, got); drawLine(leaf, n, got); }
   else leaf.replaceChildren(el("div", { className: "wait", textContent: n }));
 }
 
@@ -401,11 +404,68 @@ function toggleMark() {
   if (panelKind === "chapters") openPanel("chapters");
 }
 
+// ---------- the line where you stopped ----------
+
+function lineBox(got) {
+  const { s, ox, oy } = got.place, { width: W, height: H } = got.canvas, [x0, y0, x1, y1] = R.line.box;
+  return [(x0 * s + ox) / W, (y0 * s + oy) / H, (x1 - x0) * s / W, (y1 - y0) * s / H];
+}
+function drawLine(leaf, n, got) {
+  leaf.querySelector(".here")?.remove();
+  if (R.line?.page !== n) return;
+  const [x, y, w, h] = lineBox(got).map(v => v * 100), m = el("div", { className: "here" + (R.look ? " look" : "") });
+  Object.assign(m.style, { left: x - .6 + "%", top: y + "%", width: w + 1.2 + "%", height: h + "%" });
+  leaf.append(m);
+  if (R.look) { R.look = false; bringUp(leaf, y / 100); }
+}
+// In a book larger than the window, moves the marked line into view.
+function bringUp(leaf, y) {
+  const [sx, sy] = R.slack, right = leaf.id === "baseR";
+  if (!sx && !sy || R.flip) return;
+  slideTo(sx && R.two && facing().length > 1 ? (right ? -sx : sx) : R.pan[0], sy ? innerHeight * .35 - (innerHeight - R.H) / 2 - y * R.H : R.pan[1]);
+  R.col = right ? 1 : 0; R.low = false;
+}
+// Points out the marked line, now or as soon as its page is drawn.
+function showLine() {
+  R.look = true;
+  for (const id of ["baseL", "baseR"]) { const n = +$(id).dataset.n, got = R.drawn.get(n); if (got && n === R.line.page) drawLine($(id), n, got); }
+}
+function goToLine() {
+  if (!R.line) return say("No line is marked yet. Right-click the line where you stop.");
+  hush();
+  goTo(R.line.page);
+  showLine();
+}
+function redrawLine() {
+  for (const id of ["baseL", "baseR"]) { const n = +$(id).dataset.n, got = R.drawn.get(n); if (got && exists(n)) drawLine($(id), n, got); }
+  if (panelKind === "chapters") openPanel("chapters");
+}
+let choosing = false;
+function choose(on) {
+  choosing = on;
+  $("reader").classList.toggle("choosing", on);
+  document.querySelector("[data-do=line]").setAttribute("aria-pressed", on);
+  if (on) say("Click the line where you stopped", true); else hush();
+}
+async function markLine(x, y) {
+  finishFlip();
+  const book = R, fx = (x - R.origin[0]) / R.W, fy = (y - R.origin[1]) / R.H, leaf = fx < 0 ? $("baseL") : $("baseR"), n = +leaf.dataset.n, got = R.drawn.get(n);
+  if (!got || !exists(n) || fy < 0 || fy > 1 || fx > 1 || fx < (R.two ? -1 : 0)) return;
+  choose(false);
+  let line;
+  try { line = await lineAt(book.b.id, n, fx < 0 ? fx + 1 : fx, fy, got); } catch { return say("That line couldn’t be marked"); }
+  if (book !== R) return;
+  const old = R.line, same = old?.page === n && Math.abs(old.box[1] - line.box[1]) < (line.box[3] - line.box[1]) / 2 && line.box[0] < old.box[2] && line.box[2] > old.box[0];
+  R.line = same ? null : line;
+  say(same ? "Line mark removed" : "Line marked. You’ll start from here next time.");
+  redrawLine(); remember();
+}
+
 let noteTimer;
-function say(text, stay = false) {
+function say(text, stay = false, ms = 2400) {
   $("note").textContent = text; $("note").classList.add("on");
   clearTimeout(noteTimer);
-  if (!stay) noteTimer = setTimeout(hush, 2400);
+  if (!stay) noteTimer = setTimeout(hush, ms);
 }
 function hush() { $("note").classList.remove("on"); }
 
@@ -445,6 +505,7 @@ function openPanel(kind) {
   const marks = [...R.marks].sort((a, b) => a - b), at = p.scrollTop;
   p.replaceChildren(head,
     ...(R.chapters.length ? R.chapters.map(c => item(c.title, c.page, (c === now ? "now " : "") + (c.depth ? "sub" : ""))) : [el("p", { textContent: "This PDF has no chapter list. Use the slider or Search to move around." })]),
+    ...(R.line ? [el("h3", { textContent: "Where you stopped" }), el("button", { className: "item", onclick: () => { goToLine(); openPanel("chapters"); } }, el("span", { textContent: R.line.text ? `${R.line.text}…` : "Marked line" }), el("span", { textContent: R.line.page }))] : []),
     el("h3", { textContent: "Bookmarks" }),
     ...(marks.length ? marks.map(n => item(R.chapters.filter(c => c.page <= n).at(-1)?.title || "Bookmark", n)) : [el("p", { textContent: "Press B to bookmark the page you’re on." })]));
   p.scrollTop = at;
@@ -583,6 +644,7 @@ function zone(x) {
 }
 let lastTap = 0;
 function click(e) {
+  if (choosing) return markLine(e.clientX, e.clientY);
   const dir = R.slack[0] ? 0 : zone(e.clientX);
   if (panelKind) return closePanel();
   if (dir) { lastTap = 0; const top = e.clientY < R.origin[1] + R.H * .4; if (startFlip(dir, top)) settle(true); else edgeNote(dir); return; }
@@ -649,6 +711,7 @@ const actions = {
   chapters: () => panelKind === "chapters" ? closePanel() : openPanel("chapters"),
   search: () => panelKind === "search" ? closePanel() : openPanel("search"),
   mark: toggleMark,
+  line: () => choose(!choosing),
   fill: () => fillWidth(),
   larger: () => resize(1),
   smaller: () => resize(-1),
@@ -666,13 +729,13 @@ $("slider").addEventListener("change", e => e.target.blur());
 addEventListener("keydown", e => {
   if (!R) return;
   const typing = e.target.matches("input[type=search]"), mod = e.ctrlKey || e.metaKey;
-  if (e.key === "Escape") return panelKind ? closePanel() : R.peek ? zoomTo(R.size) : document.fullscreenElement ? null : showShelf();
+  if (e.key === "Escape") return choosing ? choose(false) : panelKind ? closePanel() : R.peek ? zoomTo(R.size) : document.fullscreenElement ? null : showShelf();
   if (mod && e.key === "f") { e.preventDefault(); return openPanel("search"); }
   if (mod && "+=-0".includes(e.key)) { e.preventDefault(); return e.key === "0" ? zoomTo(1) : resize(e.key === "-" ? -1 : 1); }
   if (typing || mod || e.altKey) return;
   if ((e.key === " " || e.key === "Enter") && e.target.matches("button")) return;
   const act = { ArrowRight: () => turn(1), ArrowLeft: () => turn(-1), PageDown: () => advance(1), PageUp: () => advance(-1), " ": () => advance(e.shiftKey ? -1 : 1), ArrowDown: () => nudge(1), ArrowUp: () => nudge(-1), w: fillWidth,
-    Home: () => goTo(1), End: () => goTo(R.n), f: actions.full, b: toggleMark, c: actions.chapters, "/": actions.search, "+": () => resize(1), "=": () => resize(1), "-": () => resize(-1), 0: () => zoomTo(1) }[e.key];
+    Home: () => goTo(1), End: () => goTo(R.n), f: actions.full, b: toggleMark, l: goToLine, c: actions.chapters, "/": actions.search, "+": () => resize(1), "=": () => resize(1), "-": () => resize(-1), 0: () => zoomTo(1) }[e.key];
   if (act) { e.preventDefault(); act(); }
 });
 
@@ -680,6 +743,13 @@ let sizing;
 addEventListener("resize", () => { clearTimeout(sizing); sizing = setTimeout(arrange, 60); });
 addEventListener("focus", () => { if (!R && !$("shelf").hidden) showShelf(); });
 document.addEventListener("fullscreenchange", () => document.querySelector("[data-do=full]").textContent = document.fullscreenElement ? "Exit full screen" : "Full screen");
-document.addEventListener("contextmenu", e => { if (R) e.preventDefault(); });
+document.addEventListener("contextmenu", e => {
+  if (!R) return;
+  e.preventDefault();
+  if (!desk.contains(e.target)) return;
+  if (grab?.flip || pinch) return;
+  grab = null;          // a long press on a touch screen is not also a click
+  markLine(e.clientX, e.clientY);
+});
 
 showShelf();

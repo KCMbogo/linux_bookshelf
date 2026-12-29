@@ -306,7 +306,7 @@ def save_state(change):
         bid = change.get("id")
         if isinstance(bid, str) and re.fullmatch(r"[0-9a-f]{16}", bid):
             entry = state["books"].setdefault(bid, {})
-            for k in ("page", "bookmarks", "opened", "size"):
+            for k in ("page", "bookmarks", "opened", "size", "line"):
                 if k in change:
                     entry[k] = change[k]
         write_atomic(STATE, json.dumps(state, indent=1).encode())

@@ -54,6 +54,13 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .leaf .wait { position: absolute; inset: 0; display: grid; place-items: center; color: var(--ink); opacity: .3; font-size: 20px; }
 .leaf mark { position: absolute; background: #f2b50059; border-radius: 2px; mix-blend-mode: multiply; }
 [data-theme=night] .leaf mark { mix-blend-mode: normal; background: #f2b5004d; }
+/* the line where you stopped reading */
+.leaf .here { position: absolute; background: #c4523d2e; border-radius: 3px; pointer-events: none; }
+.leaf .here::before { content: ""; position: absolute; right: 100%; top: 50%; margin-right: 1px; border: solid #0000; border-width: 5px 0 5px 8px; border-left-color: var(--red); transform: translateY(-50%); }
+[data-theme=night] .leaf .here { background: #e0705a45; }
+.leaf .here.look { animation: look .5s ease-in-out 4 alternate; }
+@keyframes look { to { background-color: #c4523d80; } }
+.choosing #desk { cursor: crosshair !important; }
 .board { background: var(--board, #4a3a30); border-radius: 5px; box-shadow: 0 18px 44px #0009, 0 3px 9px #0006; }
 .edge { background: repeating-linear-gradient(90deg, #0000 0 1px, #0000002e 1px 2px), var(--page); }
 .edge.left { border-radius: 2px 0 0 2px; } .edge.right { border-radius: 0 2px 2px 0; }
@@ -71,7 +78,7 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 #bookTitle { flex: 1; text-align: center; font: 500 16px Literata, serif; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .group { display: flex; align-items: center; gap: 6px; }
 .text { padding: 7px 11px; border-radius: 6px; white-space: nowrap; } .text:hover { background: #fff1; }
-[data-do=mark][aria-pressed=true] { background: var(--red); color: #fff; }
+[data-do=mark][aria-pressed=true], [data-do=line][aria-pressed=true] { background: var(--red); color: #fff; }
 .sizes { display: flex; align-items: center; } .sizes [data-do=smaller], .sizes [data-do=larger] { font-size: 19px; line-height: 1; min-width: 36px; }
 [data-do=fill][aria-pressed=true] { background: #fff2; } .sizes button:disabled { opacity: .4; cursor: default; background: none; }
 .themes { display: flex; gap: 9px; margin: 0 10px; }
@@ -94,4 +101,4 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 #note { position: absolute; left: 50%; bottom: 74px; transform: translateX(-50%); padding: 10px 18px; border-radius: 8px; background: var(--desk-deep); font: 15px var(--ui); opacity: 0; transition: opacity .25s; pointer-events: none; }
 #note.on { opacity: 1; }
 @media (max-width: 860px) { #bookTitle { display: none; } .bar { gap: 10px; padding: 10px; justify-content: space-between; flex-wrap: wrap; } .group { flex-wrap: wrap; } #where { display: none; } }
-@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
