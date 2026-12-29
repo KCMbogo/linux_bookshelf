@@ -49,6 +49,8 @@ Copy `bookshelf-backup.tar.gz` to the new computer's home folder, install Booksh
 - `reading.json` holds your page, marked line and bookmarks in each book.
 - `catalog.json` is optional and holds corrected titles and chapter lists.
 
+Planned features are in [ROADMAP.md](ROADMAP.md).
+
 ## How it works
 
 `bookshelf.py` is a small web server that only this computer can reach. It opens in its own Chromium or Chrome
