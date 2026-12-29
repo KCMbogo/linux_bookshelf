@@ -27,6 +27,9 @@ To update: `git pull`, then `./install.sh` again. To remove: `./uninstall.sh`.
 | Double-click the middle | A quick closer look, and back |
 | Wheel, `↑` `↓`, drag | Move around a book that is larger than the window |
 | `Space`, `Page Down` | Read on: down the left page, down the right page, then turn |
+| `H`, or **Highlight** | Pick up the highlighter: click a sentence, or drag across words. `H` again puts it down |
+| Click a highlight | Write a note, change its colour, or remove it. `Ctrl` + `Z` brings a removed one back |
+| `N`, or **Notes** | All highlights and notes in this book |
 | `B` | Bookmark |
 | Right-click a line, or **Mark line** | Mark the line where you stopped. Do it again on the same line to remove it |
 | `L` | Go to the marked line |
@@ -46,7 +49,7 @@ Copy `bookshelf-backup.tar.gz` to the new computer's home folder, install Booksh
 
     cd ~ && tar xzf bookshelf-backup.tar.gz
 
-- `reading.json` holds your page, marked line and bookmarks in each book.
+- `reading.json` holds your page, marked line, bookmarks, highlights and notes in each book.
 - `catalog.json` is optional and holds corrected titles and chapter lists.
 
 Planned features are in [ROADMAP.md](ROADMAP.md).

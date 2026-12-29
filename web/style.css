@@ -54,6 +54,24 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .leaf .wait { position: absolute; inset: 0; display: grid; place-items: center; color: var(--ink); opacity: .3; font-size: 20px; }
 .leaf mark { position: absolute; background: #f2b50059; border-radius: 2px; mix-blend-mode: multiply; }
 [data-theme=night] .leaf mark { mix-blend-mode: normal; background: #f2b5004d; }
+/* highlights */
+.leaf .hl { position: absolute; background: var(--hl); border-radius: 2px; mix-blend-mode: multiply; pointer-events: none; }
+[data-theme=night] .leaf .hl { mix-blend-mode: normal; background: color-mix(in srgb, var(--hl) 36%, transparent); }
+[data-color=yellow] { --hl: #ffdf6b; } [data-color=green] { --hl: #a9e2a0; } [data-color=blue] { --hl: #a5d3f7; } [data-color=violet] { --hl: #d6bbf3; }
+.leaf .hl.noted::after { content: ""; position: absolute; left: 100%; top: 0; width: 9px; height: 9px; margin: -4px 0 0 -4px; border-radius: 50% 50% 50% 0; background: var(--red); }
+.leaf .hl.look { animation: glow .45s ease-in-out 4 alternate; }
+@keyframes glow { to { opacity: .25; } }
+.pen #desk { cursor: text !important; }
+#card { position: absolute; left: 0; top: 0; width: 320px; padding: 12px; border-radius: 10px; background: var(--desk-deep); box-shadow: 0 10px 34px #0009, 0 0 0 1px #fff2; font: 15px var(--ui); }
+#card div { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+#card .dot { width: 26px; height: 26px; border-radius: 50%; background: var(--hl); } #card .dot[aria-pressed=true] { box-shadow: 0 0 0 2px var(--desk-deep), 0 0 0 4px var(--red); }
+#card .text { margin-left: auto; }
+#card textarea { display: block; width: 100%; min-height: 66px; max-height: 220px; field-sizing: content; resize: none; padding: 9px 11px; border-radius: 6px; border: 1px solid #fff3; background: #fff1; color: var(--cream); font: 16px/1.45 Literata, serif; }
+#panel .item.quote { display: block; border-left: 4px solid var(--hl); border-radius: 0 6px 6px 0; margin-bottom: 14px; padding: 4px 10px 6px 12px; }
+#panel .quote span { display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; }
+#panel .quote b { display: block; margin-top: 7px; font: 500 15px/1.45 var(--ui); white-space: pre-wrap; overflow-wrap: anywhere; }
+#panel .quote small { display: block; margin-top: 5px; color: var(--soft); font: 14px var(--ui); }
+
 /* the line where you stopped reading */
 .leaf .here { position: absolute; background: #c4523d2e; border-radius: 3px; pointer-events: none; }
 .leaf .here::before { content: ""; position: absolute; right: 100%; top: 50%; margin-right: 1px; border: solid #0000; border-width: 5px 0 5px 8px; border-left-color: var(--red); transform: translateY(-50%); }
@@ -78,7 +96,7 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 #bookTitle { flex: 1; text-align: center; font: 500 16px Literata, serif; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .group { display: flex; align-items: center; gap: 6px; }
 .text { padding: 7px 11px; border-radius: 6px; white-space: nowrap; } .text:hover { background: #fff1; }
-[data-do=mark][aria-pressed=true], [data-do=line][aria-pressed=true] { background: var(--red); color: #fff; }
+[data-do=mark][aria-pressed=true], [data-do=line][aria-pressed=true], [data-do=pen][aria-pressed=true] { background: var(--red); color: #fff; }
 .sizes { display: flex; align-items: center; } .sizes [data-do=smaller], .sizes [data-do=larger] { font-size: 19px; line-height: 1; min-width: 36px; }
 [data-do=fill][aria-pressed=true] { background: #fff2; } .sizes button:disabled { opacity: .4; cursor: default; background: none; }
 .themes { display: flex; gap: 9px; margin: 0 10px; }
@@ -100,5 +118,6 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 #panel em { font-style: normal; font-weight: 700; color: #ffcf6b; }
 #note { position: absolute; left: 50%; bottom: 74px; transform: translateX(-50%); padding: 10px 18px; border-radius: 8px; background: var(--desk-deep); font: 15px var(--ui); opacity: 0; transition: opacity .25s; pointer-events: none; }
 #note.on { opacity: 1; }
+@media (max-width: 1180px) { #bookTitle { display: none; } .bar.top { justify-content: space-between; gap: 10px; padding: 10px; } .bar.top .group { flex-wrap: wrap; justify-content: flex-end; } }
 @media (max-width: 860px) { #bookTitle { display: none; } .bar { gap: 10px; padding: 10px; justify-content: space-between; flex-wrap: wrap; } .group { flex-wrap: wrap; } #where { display: none; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }

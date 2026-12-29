@@ -309,6 +309,10 @@ def save_state(change):
             for k in ("page", "bookmarks", "opened", "size", "line"):
                 if k in change:
                     entry[k] = change[k]
+            mark = change.get("highlight")      # one at a time, so a page turn never has to send them all
+            if isinstance(mark, dict) and isinstance(mark.get("id"), str):
+                others = [h for h in entry.get("highlights", []) if h.get("id") != mark["id"]]
+                entry["highlights"] = others if mark.get("gone") else others + [mark]
         write_atomic(STATE, json.dumps(state, indent=1).encode())
 
 

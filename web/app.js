@@ -1,4 +1,4 @@
-import { drawPage, findOnPage, fold, lineAt } from "/pages.js";
+import { boxesOf, drawPage, findOnPage, fold, lineAt, sentenceAt, textOf, wordAt, wordsOn } from "/pages.js";
 
 const $ = id => document.getElementById(id), root = document.documentElement;
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -24,8 +24,10 @@ async function showShelf() {
   $("reader").hidden = true;
   $("shelf").hidden = false;
   let data;
+  await sending;
   try { data = await get("/api/books"); } catch { $("shelf").replaceChildren(el("p", { className: "empty", textContent: "Bookshelf has stopped. Close this window and open it again." })); return; }
   setTheme(data.settings.theme || "paper", false);
+  if (COLORS.includes(data.settings.pen)) ink = data.settings.pen;
   const shelves = new Map();
   for (const b of data.books) shelves.set(b.shelf, [...(shelves.get(b.shelf) || []), b]);
   const last = data.books.filter(b => b.state.opened && b.state.page > 1 && b.state.page < b.pages).sort((a, b) => b.state.opened - a.state.opened)[0];
@@ -61,7 +63,7 @@ async function openBook(b) {
   try {
     const [layout, chapters] = await Promise.all([get(`/book/${b.id}/layout.json`), get(`/book/${b.id}/chapters.json`)]);
     if (turn !== opening) return;
-    R = { b, layout, n: b.pages, page: clamp(b.state.page || 1, 1, b.pages), marks: new Set(b.state.bookmarks || []), line: b.state.line || null, chapters, drawn: new Map(), busy: new Set(), flip: null, size: b.state.size || 1, peek: 0, zoom: 1, pan: [0, 0], slack: [0, 0], col: 0, query: "" };
+    R = { b, layout, n: b.pages, page: clamp(b.state.page || 1, 1, b.pages), marks: new Set(b.state.bookmarks || []), line: b.state.line || null, highlights: b.state.highlights || [], chapters, drawn: new Map(), busy: new Set(), flip: null, size: b.state.size || 1, peek: 0, zoom: 1, pan: [0, 0], slack: [0, 0], col: 0, query: "" };
   } catch (e) {
     console.error(e);
     if (turn === opening) { say("This book couldn’t be opened"); setTimeout(() => turn === opening && showShelf(), 2600); }
@@ -82,14 +84,17 @@ async function openBook(b) {
 
 function closeBook() {
   finishFlip();
+  closeCard();
+  usePen(false);
   remember();
   R = null;
 }
 
 function remember() {
   if (!R) return;
-  R.b.state = { page: R.page, bookmarks: [...R.marks].sort((a, b) => a - b), opened: Date.now(), size: R.size, line: R.line };
-  save({ id: R.b.id, ...R.b.state });
+  const state = { page: R.page, bookmarks: [...R.marks].sort((a, b) => a - b), opened: Date.now(), size: R.size, line: R.line };
+  R.b.state = { ...state, highlights: R.highlights };
+  save({ id: R.b.id, ...state });
 }
 
 function tintBoard(b) {
@@ -170,6 +175,7 @@ function place(from = spreadOf(R.page), to = from, t = 0) {
   const L = two ? has(from, 0) + (has(to, 0) - has(from, 0)) * clamp(t * 3 - 2, 0, 1) : 0, Rr = two ? has(from, 1) + (has(to, 1) - has(from, 1)) * clamp(t * 3, 0, 1) : 1;
   set(".edge.left", -W - wl, wl + 1, 1, H - 2, L); set(".edge.right", W - 1, wr + 1, 1, H - 2, Rr);
   set(".board.left", -W - wl - board, W + wl + board, -board, H + 2 * board, L); set(".board.right", 0, W + wr + board, -board, H + 2 * board, Rr);
+  placeCard();
 }
 
 function show() {
@@ -179,6 +185,8 @@ function show() {
   place();
   status();
   work();
+  if (card && !facing().includes(card.h.page)) closeCard();
+  if (pen) warmWords();
 }
 
 function hold(leaf, n) {
@@ -188,7 +196,7 @@ function hold(leaf, n) {
   const got = R.drawn.get(n);
   leaf.classList.toggle("picture", got?.kind === "picture");
   if (blank || !exists(n)) leaf.replaceChildren();
-  else if (got) { if (leaf.firstChild !== got.canvas) leaf.replaceChildren(got.canvas); highlight(leaf, n, got); drawLine(leaf, n, got); }
+  else if (got) { if (leaf.firstChild !== got.canvas) leaf.replaceChildren(got.canvas); highlight(leaf, n, got); drawLine(leaf, n, got); drawMarks(leaf, n, got); }
   else leaf.replaceChildren(el("div", { className: "wait", textContent: n }));
 }
 
@@ -244,6 +252,7 @@ function startFlip(dir, top = false, end = false) {
   const { two, page } = R, s = spreadOf(page);
   const target = two ? inSpread(s + dir)[0] : page + dir;
   if (!exists(target)) return null;
+  closeCard();
   R.flip = { dir, top, t: 0, lift: 0, from: s, to: two ? s + dir : s, target, back: !two && dir < 0, side: two ? dir : 1, end, pan: [...R.pan], land: landing(two ? s + dir : s, end) };
   if (two) {
     hold($("front"), at(dir > 0 ? 2 * s + 1 : 2 * s));
@@ -406,14 +415,15 @@ function toggleMark() {
 
 // ---------- the line where you stopped ----------
 
-function lineBox(got) {
-  const { s, ox, oy } = got.place, { width: W, height: H } = got.canvas, [x0, y0, x1, y1] = R.line.box;
+// A box in the PDF's points, as fractions of the drawn page.
+function onLeaf(got, [x0, y0, x1, y1]) {
+  const { s, ox, oy } = got.place, { width: W, height: H } = got.canvas;
   return [(x0 * s + ox) / W, (y0 * s + oy) / H, (x1 - x0) * s / W, (y1 - y0) * s / H];
 }
 function drawLine(leaf, n, got) {
   leaf.querySelector(".here")?.remove();
   if (R.line?.page !== n) return;
-  const [x, y, w, h] = lineBox(got).map(v => v * 100), m = el("div", { className: "here" + (R.look ? " look" : "") });
+  const [x, y, w, h] = onLeaf(got, R.line.box).map(v => v * 100), m = el("div", { className: "here" + (R.look ? " look" : "") });
   Object.assign(m.style, { left: x - .6 + "%", top: y + "%", width: w + 1.2 + "%", height: h + "%" });
   leaf.append(m);
   if (R.look) { R.look = false; bringUp(leaf, y / 100); }
@@ -442,24 +452,179 @@ function redrawLine() {
 }
 let choosing = false;
 function choose(on) {
+  if (on) { usePen(false); closeCard(); }
   choosing = on;
   $("reader").classList.toggle("choosing", on);
   document.querySelector("[data-do=line]").setAttribute("aria-pressed", on);
   if (on) say("Click the line where you stopped", true); else hush();
 }
+// The page under a point in the window, and where on it, in the PDF's points.
+function spot(x, y) {
+  const fx = (x - R.origin[0]) / R.W, fy = (y - R.origin[1]) / R.H, leaf = fx < 0 ? $("baseL") : $("baseR"), n = +leaf.dataset.n, got = R.drawn.get(n);
+  if (!got || !exists(n) || fy < 0 || fy > 1 || fx > 1 || fx < (R.two ? -1 : 0)) return null;
+  return { leaf, n, got, ...pointOn(leaf, got, x, y) };
+}
+function pointOn(leaf, got, x, y) {
+  const { s, ox, oy } = got.place, fx = (x - R.origin[0]) / R.W + (leaf.id === "baseL" ? 1 : 0), fy = (y - R.origin[1]) / R.H;
+  return { x: (fx * got.canvas.width - ox) / s, y: (fy * got.canvas.height - oy) / s };
+}
 async function markLine(x, y) {
   finishFlip();
-  const book = R, fx = (x - R.origin[0]) / R.W, fy = (y - R.origin[1]) / R.H, leaf = fx < 0 ? $("baseL") : $("baseR"), n = +leaf.dataset.n, got = R.drawn.get(n);
-  if (!got || !exists(n) || fy < 0 || fy > 1 || fx > 1 || fx < (R.two ? -1 : 0)) return;
+  const book = R, at = spot(x, y), n = at?.n;
+  if (!at) return;
   choose(false);
   let line;
-  try { line = await lineAt(book.b.id, n, fx < 0 ? fx + 1 : fx, fy, got); } catch { return say("That line couldn’t be marked"); }
+  try { line = lineAt(await wordsOn(book.b.id, n), n, at.x, at.y, at.got); } catch { return say("That line couldn’t be marked"); }
   if (book !== R) return;
   const old = R.line, same = old?.page === n && Math.abs(old.box[1] - line.box[1]) < (line.box[3] - line.box[1]) / 2 && line.box[0] < old.box[2] && line.box[2] > old.box[0];
   R.line = same ? null : line;
   say(same ? "Line mark removed" : "Line marked. You’ll start from here next time.");
   redrawLine(); remember();
 }
+
+// ---------- highlights and notes ----------
+
+const COLORS = ["yellow", "green", "blue", "violet"];
+let ink = "yellow", pen = false, card = null, lost = null;
+let sending = Promise.resolve();      // highlights are saved one after another, so the newest always wins
+function keep(h, gone = false) {
+  const change = { id: R.b.id, highlight: gone ? { id: h.id, gone } : { ...h } };
+  sending = sending.then(() => save(change));
+}
+
+function usePen(on) {
+  if (on) { choose(false); closeCard(); warmWords(); }
+  if (on !== pen) { if (on) say("Click a sentence, or drag across words. Press H when you’re done.", false, 5000); else hush(); }
+  pen = on;
+  $("reader").classList.toggle("pen", on);
+  document.querySelector("[data-do=pen]").setAttribute("aria-pressed", on);
+}
+const warmWords = () => facing().forEach(n => wordsOn(R.b.id, n).catch(() => {}));
+
+const strips = (got, boxes, color, cls = "") => boxes.map(box => {
+  const [x, y, w, h] = onLeaf(got, box).map(v => v * 100), m = el("div", { className: `hl ${cls}` });
+  m.dataset.color = color;
+  Object.assign(m.style, { left: x - .3 + "%", top: y + "%", width: w + .6 + "%", height: h + "%" });
+  return m;
+});
+function drawMarks(leaf, n, got) {
+  leaf.querySelectorAll(".hl").forEach(m => m.remove());
+  for (const h of R.highlights) {
+    if (h.page !== n) continue;
+    const look = R.seek === h.id, all = strips(got, h.boxes, h.color, look ? "look" : "");
+    if (h.note) all.at(-1).classList.add("noted");
+    leaf.append(...all);
+    if (look) { R.seek = null; bringUp(leaf, onLeaf(got, h.boxes[0])[1]); }
+  }
+}
+function redrawMarks() {
+  for (const id of ["baseL", "baseR"]) { const n = +$(id).dataset.n, got = R.drawn.get(n); if (got && exists(n)) drawMarks($(id), n, got); }
+}
+function markUnder(x, y) {
+  const at = R.highlights.length && !R.flip && spot(x, y);
+  return at ? R.highlights.findLast(h => h.page === at.n && h.boxes.some(b => at.x >= b[0] - 2 && at.x <= b[2] + 2 && at.y >= b[1] && at.y <= b[3])) : null;
+}
+
+// A stroke starts where the pen goes down. Its words may still be loading, so each step waits for them.
+function startStroke(x, y) {
+  finishFlip(); closeCard();
+  const at = spot(x, y);
+  return at && { ...at, start: [at.x, at.y], end: [at.x, at.y], words: wordsOn(R.b.id, at.n).catch(() => []) };
+}
+async function drawStroke(k, x, y) {
+  const book = R, p = pointOn(k.leaf, k.got, x, y);
+  k.end = [p.x, p.y];
+  const words = await k.words;
+  if (book !== R || k.over || !words.length) return;
+  const [a, b] = [wordAt(words, ...k.start), wordAt(words, ...k.end)].sort((a, b) => a - b);
+  k.leaf.querySelectorAll(".live").forEach(m => m.remove());
+  k.leaf.append(...strips(k.got, boxesOf(words, a, b), ink, "live"));
+}
+function dropStroke(k) { k.over = true; k.leaf.querySelectorAll(".live").forEach(m => m.remove()); }
+async function endStroke(k, moved) {
+  const book = R, words = await k.words;
+  dropStroke(k);
+  if (book !== R) return;
+  if (!words.length) return say("This page has no readable text to highlight");
+  let range = moved ? [wordAt(words, ...k.start), wordAt(words, ...k.end)].sort((a, b) => a - b) : sentenceAt(words, wordAt(words, ...k.start));
+  // Highlights that touch become one, and keep their notes.
+  let met = [], more;
+  do {
+    more = R.highlights.filter(h => h.page === k.n && !met.includes(h) && h.words[0] <= range[1] && h.words[1] >= range[0]);
+    met.push(...more);
+    range = [Math.min(range[0], ...more.map(h => h.words[0])), Math.max(range[1], ...more.map(h => h.words[1]))];
+  } while (more.length);
+  met.sort((a, b) => a.words[0] - b.words[0]);
+  const h = { id: met[0]?.id || Date.now().toString(36) + Math.random().toString(36).slice(2, 6), page: k.n, words: range, boxes: boxesOf(words, ...range), text: textOf(words, ...range), color: ink, note: met.map(m => m.note).filter(Boolean).join("\n\n"), made: met[0]?.made || Date.now() };
+  R.highlights = [...R.highlights.filter(o => !met.includes(o)), h];
+  met.slice(1).forEach(o => keep(o, true));
+  keep(h);
+  refreshNotes(); redrawMarks(); openCard(h);
+}
+
+function openCard(h) {
+  closeCard();
+  const box = el("textarea", { placeholder: "Write a note", value: h.note, maxLength: 8000, ariaLabel: "Note" });
+  const dots = COLORS.map(c => {
+    const d = el("button", { className: "dot", title: c[0].toUpperCase() + c.slice(1), ariaLabel: c, ariaPressed: c === h.color, onclick: () => {
+      h.color = ink = c; keep(h); save({ settings: { pen: c } });
+      dots.forEach(o => o.ariaPressed = o === d); refreshNotes(); redrawMarks();
+    } });
+    d.dataset.color = c;
+    return d;
+  });
+  box.oninput = () => { clearTimeout(card.timer); card.timer = setTimeout(keepNote, 400); };
+  $("card").replaceChildren(el("div", {}, ...dots, el("button", { className: "text", textContent: "Remove", onclick: () => dropMark(h) })), box);
+  $("card").hidden = false;
+  card = { h, box, timer: 0 };
+  placeCard();
+}
+function keepNote() {
+  if (!card) return;
+  clearTimeout(card.timer);
+  const note = card.box.value.trim();
+  if (note === card.h.note) return;
+  card.h.note = note;
+  keep(card.h); refreshNotes(); redrawMarks();
+}
+function closeCard() {
+  if (!card) return;
+  keepNote();
+  card = null; $("card").hidden = true;
+}
+function placeCard() {
+  if (!card) return;
+  const { h } = card, leaf = ["baseL", "baseR"].map($).find(l => +l.dataset.n === h.page), got = R.drawn.get(h.page), c = $("card");
+  if (!leaf || !got) return;
+  const rect = b => { const [x, y, w, t] = onLeaf(got, b); return [R.origin[0] + (leaf.id === "baseL" ? x - 1 : x) * R.W, R.origin[1] + y * R.H, w * R.W, t * R.H]; };
+  const first = rect(h.boxes[0]), last = rect(h.boxes.at(-1)), tallness = 190, below = last[1] + last[3] + 10;
+  c.style.left = clamp(last[0] + last[2] / 2 - 160, 12, Math.max(12, room() - 332)) + "px";
+  if (below + tallness < innerHeight - 12 || first[1] < tallness + 72) { c.style.bottom = ""; c.style.top = clamp(below, 66, innerHeight - tallness - 12) + "px"; } else { c.style.top = "auto"; c.style.bottom = innerHeight - first[1] + 10 + "px"; }
+}
+function dropMark(h) {
+  closeCard();
+  R.highlights = R.highlights.filter(o => o !== h);
+  lost = { h, book: R.b.id };
+  keep(h, true);
+  refreshNotes(); redrawMarks();
+  say("Highlight removed. Ctrl+Z brings it back.", false, 5000);
+}
+function bringBack() {
+  if (lost?.book !== R.b.id) return;
+  const { h } = lost;
+  lost = null;
+  R.highlights = [...R.highlights, h];
+  keep(h); refreshNotes();
+  goToMark(h);
+  say("Highlight is back");
+}
+function goToMark(h) {
+  closeCard();
+  goTo(h.page);
+  R.seek = h.id;
+  redrawMarks();
+}
+function refreshNotes() { if (panelKind === "notes") openPanel("notes"); }
 
 let noteTimer;
 function say(text, stay = false, ms = 2400) {
@@ -488,10 +653,10 @@ function openPanel(kind) {
   const was = panelKind;
   panelKind = kind;
   if (kind !== "search") R.query = "";
-  if (was !== kind) arrange();
+  if (was !== kind) { closeCard(); arrange(); }
   const now = R.chapters.filter(c => c.page <= facing().at(-1)).at(-1);
   const item = (title, page, cls = "") => el("button", { className: `item ${cls}`, onclick: () => { goTo(page); openPanel("chapters"); } }, el("span", { textContent: title }), el("span", { textContent: page }));
-  const head = el("header", {}, el("h2", { textContent: kind === "search" ? "Search" : "Chapters" }), el("button", { className: "text", textContent: "Close", onclick: closePanel }));
+  const head = el("header", {}, el("h2", { textContent: { search: "Search", notes: "Highlights and notes" }[kind] || "Chapters" }), el("button", { className: "text", textContent: "Close", onclick: closePanel }));
   const p = $("panel");
   p.hidden = false;
   if (kind === "search") {
@@ -502,7 +667,19 @@ function openPanel(kind) {
     box.focus();
     return;
   }
-  const marks = [...R.marks].sort((a, b) => a - b), at = p.scrollTop;
+  const at = p.scrollTop;
+  if (kind === "notes") {
+    const all = [...R.highlights].sort((a, b) => a.page - b.page || a.words[0] - b.words[0]);
+    p.replaceChildren(head, ...(all.length ? all.map(h => {
+      const chapter = R.chapters.filter(c => c.page <= h.page).at(-1)?.title;
+      const e = el("button", { className: "item quote", onclick: () => goToMark(h) }, el("span", { textContent: h.text }), h.note ? el("b", { textContent: h.note }) : null, el("small", { textContent: `Page ${h.page}${chapter ? `, ${chapter}` : ""}` }));
+      e.dataset.color = h.color;
+      return e;
+    }) : [el("p", { textContent: "Nothing highlighted yet. Press H, then click a sentence or drag across words." })]));
+    p.scrollTop = was === kind ? at : 0;
+    return;
+  }
+  const marks = [...R.marks].sort((a, b) => a - b);
   p.replaceChildren(head,
     ...(R.chapters.length ? R.chapters.map(c => item(c.title, c.page, (c === now ? "now " : "") + (c.depth ? "sub" : ""))) : [el("p", { textContent: "This PDF has no chapter list. Use the slider or Search to move around." })]),
     ...(R.line ? [el("h3", { textContent: "Where you stopped" }), el("button", { className: "item", onclick: () => { goToLine(); openPanel("chapters"); } }, el("span", { textContent: R.line.text ? `${R.line.text}…` : "Marked line" }), el("span", { textContent: R.line.page }))] : []),
@@ -584,8 +761,13 @@ desk.addEventListener("pointerdown", e => {
   if (fingers.size === 2) {
     const [a, b] = [...fingers.values()];
     if (R.flip) settle(false);
+    if (grab?.stroke) dropStroke(grab.stroke);
     grab = null; pinch = { d: Math.hypot(a[0] - b[0], a[1] - b[1]), z: R.zoom };
     return;
+  }
+  if (pen) {
+    const writing = card && document.activeElement === card.box, stroke = startStroke(e.clientX, e.clientY);
+    if (stroke) { grab = { writing, id: e.pointerId, x: e.clientX, y: e.clientY, moved: false, stroke, tap: markUnder(e.clientX, e.clientY) }; return; }
   }
   grab = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false, vx: 0, lx: e.clientX, lt: e.timeStamp };
 });
@@ -598,13 +780,14 @@ desk.addEventListener("pointermove", e => {
     return zoomTo(pinch.z * Math.hypot(a[0] - b[0], a[1] - b[1]) / pinch.d, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2);
   }
   if (!grab || e.pointerId !== grab.id) {
-    desk.style.cursor = R.slack[0] ? "grab" : zone(e.clientX) ? "pointer" : R.slack[1] ? "grab" : "default";
+    desk.style.cursor = R.slack[0] ? "grab" : zone(e.clientX) || markUnder(e.clientX, e.clientY) ? "pointer" : R.slack[1] ? "grab" : "default";
     if (e.clientY < 64 || e.clientY > innerHeight - 64) wake();
     else if ($("reader").classList.contains("quiet") && Math.hypot(e.movementX, e.movementY) > 2) { $("reader").style.cursor = "auto"; clearTimeout(desk.t); desk.t = setTimeout(() => $("reader").style.cursor = "", 1200); }
     return;
   }
   const dx = e.clientX - grab.x, dy = e.clientY - grab.y;
   if (!grab.moved && Math.hypot(dx, dy) < 7) return;
+  if (grab.stroke) { grab.moved = true; drawStroke(grab.stroke, e.clientX, e.clientY); return; }
   if (!grab.moved && (R.slack[0] || R.slack[1] && Math.abs(dy) > Math.abs(dx))) { finishFlip(); grab.pan = [...R.pan]; }
   if (grab.pan) { grab.moved = true; R.pan = [grab.pan[0] + dx, grab.pan[1] + dy]; place(); return; }
   if (!grab.moved) {
@@ -628,6 +811,12 @@ function drop(e) {
   const g = grab;
   if (!R || !g || e.pointerId !== g.id) return;
   grab = null;
+  if (g.stroke) {
+    if (e.type === "pointercancel" || g.writing && !g.moved) dropStroke(g.stroke);
+    else if (g.tap && !g.moved) { dropStroke(g.stroke); openCard(g.tap); }
+    else endStroke(g.stroke, g.moved);
+    return;
+  }
   if (g.flip && R.flip === g.flip) {
     const v = e.timeStamp - g.lt > 90 ? 0 : -g.vx * g.flip.dir;
     settle(e.type !== "pointercancel" && (v > .35 || (v > -.35 && R.flip.t > .36)), Math.abs(v));
@@ -645,6 +834,9 @@ function zone(x) {
 let lastTap = 0;
 function click(e) {
   if (choosing) return markLine(e.clientX, e.clientY);
+  if (card) return closeCard();
+  const mark = markUnder(e.clientX, e.clientY);
+  if (mark) return openCard(mark);
   const dir = R.slack[0] ? 0 : zone(e.clientX);
   if (panelKind) return closePanel();
   if (dir) { lastTap = 0; const top = e.clientY < R.origin[1] + R.H * .4; if (startFlip(dir, top)) settle(true); else edgeNote(dir); return; }
@@ -673,7 +865,7 @@ function glide(dx, dy, now) {
 
 const swipe = { t: 0, x: 0, y: 0, flip: null, locked: false, last: 0, timer: 0 };
 $("reader").addEventListener("wheel", e => {
-  if (e.target.closest("#panel")) return;
+  if (e.target.closest("#panel, #card")) return;
   e.preventDefault();
   if (!R) return;
   const unit = e.deltaMode === 1 ? 30 : 1, dx = e.deltaX * unit, dy = e.deltaY * unit;
@@ -711,6 +903,8 @@ const actions = {
   chapters: () => panelKind === "chapters" ? closePanel() : openPanel("chapters"),
   search: () => panelKind === "search" ? closePanel() : openPanel("search"),
   mark: toggleMark,
+  notes: () => panelKind === "notes" ? closePanel() : openPanel("notes"),
+  pen: () => usePen(!pen),
   line: () => choose(!choosing),
   fill: () => fillWidth(),
   larger: () => resize(1),
@@ -728,15 +922,20 @@ $("slider").addEventListener("change", e => e.target.blur());
 
 addEventListener("keydown", e => {
   if (!R) return;
-  const typing = e.target.matches("input[type=search]"), mod = e.ctrlKey || e.metaKey;
-  if (e.key === "Escape") return choosing ? choose(false) : panelKind ? closePanel() : R.peek ? zoomTo(R.size) : document.fullscreenElement ? null : showShelf();
+  const typing = e.target.matches("input[type=search], textarea"), mod = e.ctrlKey || e.metaKey;
+  if (e.key === "Escape") return card ? closeCard() : choosing ? choose(false) : pen ? usePen(false) : panelKind ? closePanel() : R.peek ? zoomTo(R.size) : document.fullscreenElement ? null : showShelf();
   if (mod && e.key === "f") { e.preventDefault(); return openPanel("search"); }
   if (mod && "+=-0".includes(e.key)) { e.preventDefault(); return e.key === "0" ? zoomTo(1) : resize(e.key === "-" ? -1 : 1); }
+  if (mod && e.key === "z" && !typing) { e.preventDefault(); return bringBack(); }
   if (typing || mod || e.altKey) return;
   if ((e.key === " " || e.key === "Enter") && e.target.matches("button")) return;
   const act = { ArrowRight: () => turn(1), ArrowLeft: () => turn(-1), PageDown: () => advance(1), PageUp: () => advance(-1), " ": () => advance(e.shiftKey ? -1 : 1), ArrowDown: () => nudge(1), ArrowUp: () => nudge(-1), w: fillWidth,
-    Home: () => goTo(1), End: () => goTo(R.n), f: actions.full, b: toggleMark, l: goToLine, c: actions.chapters, "/": actions.search, "+": () => resize(1), "=": () => resize(1), "-": () => resize(-1), 0: () => zoomTo(1) }[e.key];
+    Home: () => goTo(1), End: () => goTo(R.n), f: actions.full, b: toggleMark, l: goToLine, h: actions.pen, n: actions.notes, c: actions.chapters, "/": actions.search, "+": () => resize(1), "=": () => resize(1), "-": () => resize(-1), 0: () => zoomTo(1) }[e.key];
   if (act) { e.preventDefault(); act(); }
+});
+
+addEventListener("pagehide", () => {      // a note still being typed when the window closes
+  if (card && R && card.box.value.trim() !== card.h.note) save({ id: R.b.id, highlight: { ...card.h, note: card.box.value.trim() } });
 });
 
 let sizing;
@@ -748,6 +947,7 @@ document.addEventListener("contextmenu", e => {
   e.preventDefault();
   if (!desk.contains(e.target)) return;
   if (grab?.flip || pinch) return;
+  if (grab?.stroke) dropStroke(grab.stroke);
   grab = null;          // a long press on a touch screen is not also a click
   markLine(e.clientX, e.clientY);
 });

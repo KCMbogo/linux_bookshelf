@@ -2,7 +2,6 @@
 
 Planned features, in the order they are likely to be built. Everything stays offline and private unless it says otherwise.
 
-- [ ] **Highlights and notes.** Colour a sentence, write a thought beside it, and see all of them in one list for each book.
 - [ ] **Reading time.** "12 minutes left in this chapter", worked out from your own reading speed.
 - [ ] **Daily goal.** A small target, such as 10 pages a day, and the days you kept it.
 - [ ] **Word meanings.** Click a word to see what it means, without internet.
@@ -16,6 +15,7 @@ Smaller changes:
 
 ## Done
 
+- [x] Highlights and notes
 - [x] Mark the line where you stopped reading
 - [x] Fill width, larger and smaller pages
 - [x] Page turning, chapters, bookmarks, search and page colours

@@ -24,12 +24,15 @@
       <div id="ribbon"></div>
     </div>
   </div>
+  <div id="card" role="dialog" aria-label="Highlight" hidden></div>
   <header class="bar top">
     <button data-do="shelf" class="text">Bookshelf</button>
     <div id="bookTitle"></div>
     <div class="group">
       <button data-do="chapters" class="text">Chapters</button>
       <button data-do="search" class="text">Search</button>
+      <button data-do="notes" class="text">Notes</button>
+      <button data-do="pen" class="text" aria-pressed="false" title="Highlight (H)">Highlight</button>
       <button data-do="mark" class="text" aria-pressed="false">Bookmark</button>
       <button data-do="line" class="text" aria-pressed="false" title="Mark the line where you stopped. You can also right-click a line.">Mark line</button>
       <span class="themes" role="group" aria-label="Page colour">
